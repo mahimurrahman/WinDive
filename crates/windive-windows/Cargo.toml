@@ -1,0 +1,19 @@
+[package]
+name = "windive-windows"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+windive-core = { path = "../windive-core" }
+anyhow.workspace = true
+thiserror.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+base64.workspace = true
+image.workspace = true
+keyring.workspace = true
+cpal.workspace = true
+hound.workspace = true
+windows.workspace = true
+tokio.workspace = true
+tracing.workspace = true

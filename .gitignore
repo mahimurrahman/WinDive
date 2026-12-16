@@ -1,0 +1,9 @@
+node_modules/
+dist/
+target/
+reference-cloudglide/
+*.pdb
+WinDive-v2.exe
+WinDive-v3.exe
+.DS_Store
+Thumbs.db

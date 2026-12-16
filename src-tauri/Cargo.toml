@@ -1,0 +1,26 @@
+[package]
+name = "windive"
+version.workspace = true
+edition.workspace = true
+
+[lib]
+name = "windive_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+windive-core = { path = "../crates/windive-core" }
+windive-windows = { path = "../crates/windive-windows" }
+windive-providers = { path = "../crates/windive-providers" }
+tauri = { version = "2", features = ["tray-icon"] }
+tauri-plugin-global-shortcut = "2"
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+anyhow.workspace = true
+tracing.workspace = true
+uuid.workspace = true
+cpal.workspace = true
+hound.workspace = true

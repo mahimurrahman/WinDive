@@ -1,0 +1,1 @@
+{"default":{"identifier":"default","description":"Capability for the WinDive floating island and overlay windows","local":true,"windows":["main","overlay"],"permissions":["core:default","core:window:allow-start-dragging","core:window:allow-set-size","core:window:allow-set-position","core:window:allow-show","core:window:allow-hide","global-shortcut:default"]}}

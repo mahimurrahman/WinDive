@@ -1,0 +1,20 @@
+[package]
+name = "windive-acceptance-harness"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[workspace]
+
+[dependencies]
+windive-core = { path = "../../crates/windive-core" }
+windive-windows = { path = "../../crates/windive-windows" }
+windive-providers = { path = "../../crates/windive-providers" }
+anyhow = "1.0"
+base64 = "0.22"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
+rusqlite = { version = "0.32", features = ["bundled"] }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+tokio = { version = "1.43", features = ["full"] }
+uuid = { version = "1.11", features = ["v4", "serde"] }
