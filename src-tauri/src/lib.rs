@@ -1883,7 +1883,7 @@ async fn execute_turn_internal(
 
     let monitor = MouseMonitor::global();
     monitor.clear_user_override();
-    monitor.set_ai_controlling(true);
+    monitor.set_ai_controlling(false);
 
     let _guard = RunningTurnGuard {
         app: app.clone(),
@@ -2057,10 +2057,66 @@ async fn execute_turn_internal(
             ground_truth_summary = Some(gt);
         }
 
+        if step == 0 {
+            let trimmed_lower = prompt.trim().to_ascii_lowercase();
+            if matches!(
+                trimmed_lower.as_str(),
+                "open windive settings"
+                    | "open app settings"
+                    | "windive settings"
+                    | "show windive settings"
+                    | "show settings"
+            ) {
+                show_main_window(app, true);
+                let _ = app.emit("windive://open-settings", ());
+                final_message = "Opened WinDive Settings.".to_string();
+                local_only = true;
+                break;
+            }
+            if let Some(target_label) = trimmed_lower
+                .strip_prefix("click ")
+                .or_else(|| trimmed_lower.strip_prefix("press "))
+                .or_else(|| trimmed_lower.strip_prefix("tap "))
+                .map(str::trim)
+                .filter(|t| !t.is_empty() && !t.contains('?'))
+            {
+                let clean_target = target_label
+                    .trim_start_matches("on ")
+                    .trim_start_matches("the ")
+                    .trim_end_matches(" button")
+                    .trim();
+                if let Some(matched) = find_uia_element_by_label(&ui_elements, clean_target) {
+                    let click_action = DesktopAction::ClickElement {
+                        element_index: matched.index,
+                        button: Some("left".to_string()),
+                        double_click: Some(false),
+                    };
+                    monitor.clear_user_override();
+                    monitor.set_ai_controlling(true);
+                    let click_res =
+                        execute_mapped_action(app, state, &click_action, fg_hwnd, &ui_elements)
+                            .await;
+                    monitor.set_ai_controlling(false);
+                    let exec_res = click_res?;
+                    if exec_res.user_took_over || monitor.is_user_override_active() {
+                        user_took_over = true;
+                    } else {
+                        let display = if matched.name.is_empty() {
+                            clean_target.to_string()
+                        } else {
+                            matched.name.clone()
+                        };
+                        final_message = format!("Clicked \"{display}\".");
+                        local_only = true;
+                    }
+                    break;
+                }
+            }
+        }
+
         let step_result = tokio::select! {
             res = ProviderRouter::execute_step(&req, custom_acp_opt.as_deref()) => Ok(res),
             _ = wait_for_cancel(&state.cancel_turn, &state.cancel_notify) => Err(StepRaceAbort::Cancelled),
-            _ = wait_for_takeover() => Err(StepRaceAbort::Takeover),
         };
 
         let res = match step_result {
@@ -2115,6 +2171,8 @@ async fn execute_turn_internal(
         }
         append_respond_text(&mut final_message, &decision.actions);
 
+        monitor.clear_user_override();
+        monitor.set_ai_controlling(true);
         let mut executed_count = 0usize;
         for raw_action in &decision.actions {
             if state.cancel_turn.load(Ordering::SeqCst) {
@@ -2243,6 +2301,7 @@ async fn execute_turn_internal(
         if cancelled || user_took_over || pending_confirmation.is_some() {
             break;
         }
+        monitor.set_ai_controlling(false);
 
         if (decision.done && !decision.needs_verification) || executed_count == 0 {
             break;
@@ -2361,7 +2420,7 @@ async fn confirm_pending_action(
     state.cancel_turn.store(false, Ordering::SeqCst);
     let monitor = MouseMonitor::global();
     monitor.clear_user_override();
-    monitor.set_ai_controlling(true);
+    monitor.set_ai_controlling(false);
     let res = execute_mapped_action(&app, &state, &pending.action, fg_hwnd, &ui_elements).await;
     let _ = InputController::release_all_held_inputs();
     let took_over = monitor.is_user_override_active();
@@ -2391,6 +2450,80 @@ fn cancel_pending_action(
     Ok(())
 }
 
+fn find_uia_element_by_label<'a>(
+    elements: &'a [UiElementInfo],
+    query: &str,
+) -> Option<&'a UiElementInfo> {
+    let q = query.trim().to_ascii_lowercase();
+    if q.is_empty() {
+        return None;
+    }
+    elements
+        .iter()
+        .find(|el| el.name.trim().eq_ignore_ascii_case(&q))
+        .or_else(|| {
+            elements
+                .iter()
+                .find(|el| el.name.to_ascii_lowercase().starts_with(&q))
+        })
+        .or_else(|| {
+            elements
+                .iter()
+                .find(|el| el.name.to_ascii_lowercase().contains(&q))
+        })
+}
+
+async fn transcribe_windows_speech(wav_bytes: &[u8]) -> Result<String, String> {
+    let wav_owned = wav_bytes.to_vec();
+    tokio::task::spawn_blocking(move || {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+        let temp_path = std::env::temp_dir().join(format!("windive-stt-{}.wav", Uuid::new_v4()));
+        std::fs::write(&temp_path, &wav_owned).map_err(|e| e.to_string())?;
+        let escaped_path = temp_path.to_string_lossy().replace('\'', "''");
+        let ps_script = format!(
+            "Add-Type -AssemblyName System.Speech; \
+             $rec = New-Object System.Speech.Recognition.SpeechRecognitionEngine; \
+             $rec.LoadGrammar((New-Object System.Speech.Recognition.DictationGrammar)); \
+             $rec.SetInputToWaveFile('{escaped_path}'); \
+             $parts = @(); \
+             while ($true) {{ \
+               $r = $rec.Recognize(); \
+               if ($null -eq $r) {{ break }}; \
+               if ($r.Text) {{ $parts += $r.Text }} \
+             }}; \
+             $rec.Dispose(); \
+             [Console]::Out.Write(($parts -join ' ').Trim())"
+        );
+
+        let output = std::process::Command::new("powershell")
+            .args(["-NoProfile", "-NonInteractive", "-Command", &ps_script])
+            .creation_flags(CREATE_NO_WINDOW)
+            .output();
+
+        let _ = std::fs::remove_file(&temp_path);
+
+        let out = output.map_err(|e| format!("Windows Speech failed: {e}"))?;
+        if !out.status.success() {
+            let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
+            return Err(if err.is_empty() {
+                "Windows Speech Recognition returned an error.".to_string()
+            } else {
+                err
+            });
+        }
+        let text = String::from_utf8_lossy(&out.stdout).trim().to_string();
+        if text.is_empty() {
+            Err("No speech recognized. Speak clearly or add a Groq/Gemini/OpenAI key in Settings for higher accuracy.".to_string())
+        } else {
+            Ok(text)
+        }
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
 async fn transcribe_wav_for_state(state: &Arc<AppState>, wav_bytes: &[u8]) -> Result<String, String> {
     let stt_mode = *state.stt_mode.lock().unwrap();
     let stt_model = state.stt_model.lock().unwrap().clone();
@@ -2400,12 +2533,6 @@ async fn transcribe_wav_for_state(state: &Arc<AppState>, wav_bytes: &[u8]) -> Re
     match stt_mode {
         SttMode::Auto => {
             let candidates = auto_stt_candidates(active_provider);
-            if candidates.is_empty() {
-                return Err(
-                    "No Groq, Gemini, or OpenAI API key saved for Auto Voice-to-Text. Add one in Agent settings or select Local CLI."
-                        .to_string(),
-                );
-            }
             let mut last_err = String::new();
             for (resolved_mode, api_key) in candidates {
                 let res = match resolved_mode {
@@ -2434,7 +2561,21 @@ async fn transcribe_wav_for_state(state: &Arc<AppState>, wav_bytes: &[u8]) -> Re
                     }
                 }
             }
-            Err(last_err)
+            if let Ok(local_text) = transcribe_local_cli(&local_path, wav_bytes).await {
+                if !local_text.trim().is_empty() {
+                    return Ok(local_text);
+                }
+            }
+            match transcribe_windows_speech(wav_bytes).await {
+                Ok(win_text) => Ok(win_text),
+                Err(win_err) => {
+                    if last_err.is_empty() {
+                        Err(win_err)
+                    } else {
+                        Err(format!("{last_err} (Windows Speech fallback: {win_err})"))
+                    }
+                }
+            }
         }
         SttMode::GroqWhisper => {
             let api_key = SecretStore::get_secret(&api_key_secret_name(ProviderKind::Groq))

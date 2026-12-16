@@ -22,7 +22,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 /// `SendInput` `dwExtraInfo` to 32 bits when delivering `MSLLHOOKSTRUCT` in `WH_MOUSE_LL`.
 pub const WINDIVE_SYNTHETIC_EXTRA_INFO: usize = 0x4956_4501;
 
-pub const TAKEOVER_THRESHOLD_PX: i32 = 22;
+pub const TAKEOVER_THRESHOLD_PX: i32 = 80;
 
 const PAUSE_NONE: u8 = 0;
 const PAUSE_CLICK: u8 = 1;

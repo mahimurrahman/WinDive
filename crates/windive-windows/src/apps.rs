@@ -53,7 +53,10 @@ impl InstalledApps {
         }
 
         let apps = Self::scan_start_menu_apps();
-        let target = find_matching_app(query, &apps).unwrap_or_else(|| query.to_string());
+        let target = match query.to_ascii_lowercase().as_str() {
+            "settings" | "windows settings" | "system settings" => "ms-settings:".to_string(),
+            _ => find_matching_app(query, &apps).unwrap_or_else(|| query.to_string()),
+        };
 
         Command::new("cmd")
             .args(["/C", "start", "", &target])
