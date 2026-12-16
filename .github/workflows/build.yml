@@ -44,6 +44,30 @@ jobs:
         with:
           tagName: v__VERSION__
           releaseName: "WinDive v__VERSION__"
-          releaseBody: "Automated Windows desktop build and installer for WinDive."
-          releaseDraft: true
+          releaseBody: "Official Windows x64 build of WinDive (portable `WinDive.exe`, NSIS installer, and MSI installer)."
+          releaseDraft: false
           prerelease: false
+
+      - name: Stage standalone WinDive.exe
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path dist-release
+          Copy-Item -Force "target/release/windive.exe" "dist-release/WinDive.exe"
+          Copy-Item -Force "target/release/bundle/nsis/*-setup.exe" "dist-release/WinDive-Setup.exe"
+          Copy-Item -Force "target/release/bundle/msi/*.msi" "dist-release/"
+
+      - name: Upload Windows build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: WinDive-Windows-x64
+          path: dist-release/*
+
+      - name: Attach standalone WinDive.exe to GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          files: |
+            dist-release/WinDive.exe
+            dist-release/WinDive-Setup.exe
